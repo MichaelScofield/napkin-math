@@ -38,6 +38,7 @@ libc = "0.2"
 lz4 = "1"
 # The default safe-encode/safe-decode features add bounds checks the C library doesn't have.
 lz4_flex = { version = "0.14", default-features = false, features = ["std"] }
+memchr = "2"
 postcard = { version = "1", features = ["alloc"] }
 prost = "0.14"
 rand = "0.10"

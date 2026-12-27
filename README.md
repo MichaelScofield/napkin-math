@@ -51,6 +51,7 @@ more than the digit. See [BENCHMARKING.md](BENCHMARKING.md) to run them yourself
 | CPU Hash, not crypto-safe (xxh3, 64 B), 1 thread                        | 5 ns    | 20 GiB/s   |
 | Memory Random Read (64 B), 1 thread                                     | 150 ns  | 20 GiB/s   |
 | Memory Sequential Read (64 B), other socket, 1 thread‡                  | 5 ns    | 15 GiB/s   |
+| CPU Search Text (substring, 4 KiB), 1 thread                            | 100 ns  | 15 GiB/s   |
 | Memory Random Read (64 B), other socket, 1 thread‡                      | 250 ns  | 15 GiB/s   |
 | CPU Encode Bitpacked Integers (512 B), 1 thread                         | 50 ns   | 10 GiB/s   |
 | CPU Encrypt / Decrypt (AES-256-GCM, 64 B), 1 thread                     | 50 ns   | 10 GiB/s   |
@@ -83,6 +84,7 @@ more than the digit. See [BENCHMARKING.md](BENCHMARKING.md) to run them yourself
 | Blob Storage, Zonal Write (128 KiB)                                     | 100 ms  | 2 GiB/s    |
 | CPU Serialize (JSON, Protobuf, 256 B), 1 thread                         | 200 ns  | 1 GiB/s    |
 | CPU Deserialize (JSON, Protobuf, 256 B), 1 thread                       | 500 ns  | 500 MiB/s  |
+| CPU Search Text (regex, 4 KiB), 1 thread                                | 7 μs    | 500 MiB/s  |
 | CPU Compress (lz4, zstd -1, 4 KiB), 1 thread                            | 10 μs   | 500 MiB/s  |
 | CPU Sort (64-bit integers, 4 KiB), 1 thread                             | 3 μs    | 300 MiB/s  |
 | CPU Encode Parquet (dictionary + zstd, 4 KiB page), 1 thread            | 50 μs   | 300 MiB/s  |
@@ -103,11 +105,13 @@ more than the digit. See [BENCHMARKING.md](BENCHMARKING.md) to run them yourself
 | Blob Storage, Regional Read (128 KiB), 1 connection                     | 100 ms  | 100 MiB/s  |
 | HDD Sequential Durable Write (8 KiB), 1 thread†                         | 30 ms   | 50 MiB/s   |
 | CPU Atomic Increment                                                    | 5 ns    |            |
+| CPU Branch Mispredict                                                   | 5 ns    |            |
 | CPU Mutex Lock + Unlock                                                 | 10 ns   |            |
 | CPU Atomic Increment, contended, 2 threads                              | 30 ns   |            |
 | CPU System Call                                                         | 100 ns  |            |
 | CPU Mutex Lock + Unlock, contended, 2 threads                           | 200 ns  |            |
 | CPU Context Switch                                                      | 1 μs    |            |
+| CPU Page Fault (4 KiB)                                                  | 1 μs    |            |
 | CPU Cross-core Wake-up                                                  | 2 μs    |            |
 | CPU TCP Connect (+1 RTT)                                                | 10 μs   |            |
 | Cache Get (Memcached, Redis) (+1 RTT)                                   | 25 μs   |            |
@@ -157,15 +161,18 @@ one thread does ~60M random 64 B memory reads a second (4 GiB/s), 10x what 150 n
 implies, and all cores ~1.5 billion (100 GiB/s). Regional disks copy every write
 to a second zone, which adds ~1 ms to every write.
 
-Sort is the exception to max throughput: it
+Sort is an exception to max throughput: it
 runs at 1.3 GiB/s on 4 KiB and 300 MiB/s on 1 GiB, and 300 MiB/s is the number you
-need for anything big. Hashing is the other: xxh3 does 70 GiB/s on data already in
-cache, but 20 GiB/s on 1 GiB from memory. CPU and memory rows marked 1 thread scale with cores until
-memory bandwidth runs out (on x86 a vCPU is half a core). x86 memory writes need
-non-temporal stores to get there; on one thread, a plain memset first reads every
-line it overwrites and gets half. Memory latency uses 2 MiB huge pages; 4 KiB
-pages add ~50%, and 1 GiB pages save ~10%. Sequential reads take 5 ns because the prefetchers got there
-first, and the all-cores rows are with every core doing the same. A write only
+need for anything big. So are hashing and substring search: on data already in cache,
+xxh3 does 70 GiB/s and a search 30 GiB/s, but on 1 GiB from memory they do 20 and 15. A
+regex with a literal in it, like `timeout after \d+ ms`, looks for that first and runs at
+the substring's speed; without one, it reads byte by byte. CPU and memory rows marked 1
+thread scale with cores until memory bandwidth runs out (on x86 a vCPU is half a core).
+x86 memory writes need non-temporal stores to get there; on one thread, a plain memset
+first reads every line it overwrites and gets half. Memory latency uses 2 MiB huge pages;
+4 KiB pages add ~50%, and 1 GiB pages save ~10%. The page fault is the first write to
+fresh memory; one that has to read a file adds the disk's latency. Sequential reads take
+5 ns because the prefetchers got there first, and the all-cores rows are with every core doing the same. A write only
 waits if something makes it: a plain store retires into the store buffer in ~1
 ns, so the write latency is an atomic add, which has to own the line first. The
 +1 RTT rows leave out the round trip, so add the network's; a proxy also adds
@@ -211,6 +218,7 @@ Approximate numbers that should be consistent between Cloud providers.
 | ├ L4 Load Balancer                   | 1 GB    | \$0.005    |                   |                 |
 | ├ Cross-Zone                         | 1 GB    | \$0.02     |                   |                 |
 | ├ Cross-Region                       | 1 GB    | \$0.02     |                   |                 |
+| ├ NAT Gateway                        | 1 GB    | \$0.05     |                   |                 |
 | ├ Internet Egress ††                 | 1 GB    | \$0.1      |                   |                 |
 | CDN Egress                           | 1 GB    | \$0.08     | \$0.06            |                 |
 | CDN Fill ¶                           | 1 GB    | \$0.01     |                   |                 |
@@ -221,7 +229,10 @@ Approximate numbers that should be consistent between Cloud providers.
 ‖ Provisioned on SSD network disks, above the first 3,000 IOPS and ~125 MiB/s, which are
 free. Network HDDs get theirs with their size.
 
-Cross-Zone is \$0.01 on GCP and \$0.02 on AWS, which bills both sides.
+Cross-Zone is \$0.01 on GCP and \$0.02 on AWS, which bills both sides. NAT Gateway comes on
+top of the other rows, for traffic in and out. On AWS, a free
+[gateway endpoint](https://docs.aws.amazon.com/vpc/latest/privatelink/gateway-endpoints.html)
+keeps S3 traffic off it.
 
 CDN Egress for 1 year is CloudFront's Security Savings Bundle.
 

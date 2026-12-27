@@ -53,12 +53,15 @@ from a debug build.
 | `cpu_serialize_batch` | Protobuf and JSON at 1 to 4096 events per call | Latency of the CPU Serialize and Deserialize rows |
 | `memory_random_block`, `memory_random_block_latency` | Random reads and writes from 64 B to 1 MiB, one at a time and flat out | Throughput of the Memory Random rows |
 | `cpu_sort_small` | Sorting `u64`s, 32 B to 256 KiB | Latency of CPU Sort |
+| `cpu_search` | Looking in 64 B to 1 GiB of log lines for a string that isn't there, a regex with a literal in it and one without (`memchr`, `regex`) | CPU Search Text |
 | `memory_sequential_read_latency`, `memory_write_latency`, `memory_latency_all_cores` | Pointer chases through consecutive or shuffled lines; the write ones with an atomic add | Latency of the Memory rows |
 | `cpu_bitpack`, `cpu_bitpack_all_cores` | `bitpacking`'s BitPacker4x packing and unpacking 256 MiB of 12-bit integers on 1 thread, and unpacking 16 GiB on all cores | CPU Encode / Decode Bitpacked Integers |
+| `cpu_branch` | An `if` per element of random and of constant data. A miss costs twice the difference, because the CPU guesses half of the random ones right | CPU Branch Mispredict |
 | `cpu_serialize` | Protobuf (prost), JSON (serde_json, to structs and to a dynamic `Value`) and postcard on a 1 MiB batch of events | CPU Serialize, CPU Deserialize |
 | `cpu_sort` | `sort_unstable` on random `u64`, 1 MiB to 1 GiB | CPU Sort |
 | `cpu_atomic_mutex` | Atomic increment and `Mutex` lock + unlock, alone and with a second core on the same line | CPU Atomic Increment, CPU Mutex Lock + Unlock |
 | `cpu_system_call` | `getppid` (null syscall), `getpid`, `clock_gettime`, `getrusage`, `fstat` | CPU System Call |
+| `cpu_page_fault` | The first write to each page of fresh anonymous memory, on 4 KiB and 2 MiB pages | CPU Page Fault |
 | `cpu_context_switch` | futex ping-pong between two threads, same core and cross core (Linux) | CPU Context Switch |
 | `cpu_handshake` | TCP connect over loopback, and a full TLS 1.3 handshake (rustls, ECDSA P-256, X25519) in memory | CPU TCP Connect, CPU TLS 1.3 Handshake |
 | `cpu_spawn` | `thread::spawn` + join, and spawning `true` and waiting for it | CPU Thread Spawn, CPU Process Spawn |
@@ -91,6 +94,10 @@ noted:
 | futex round trip, same core / cross core | 1.50 / 3.07 us | 1.41 / 3.92 | 1.80 / 5.04 | 1 / 2 us per switch |
 | Thread spawn + join / process spawn + wait | 31 / 345 us | 43 / 430 | 25 / 311 | 30 / 300 |
 | Loopback TCP connect / TLS 1.3 handshake (both sides) | 8.7 / 273 us | 8.2 / 281 | 11.9 / 296 | 10 / 300 |
+| Branch mispredict (December 27) | 7.0 ns | 6.9 | 4.4 | 5 |
+| Page fault, 4 KiB / 2 MiB page (December 27) | 1.23 / 235 us | 1.07 / 194 | 0.81 / 37 | 1 us (4 KiB) |
+| Substring search, 4 KiB / 1 GiB (December 27) | 88 ns / 8.0 GiB/s | 112 / 15.2 | 154 / 18.9 | 100 ns / 15 GiB/s |
+| Regex without a literal, 4 KiB / 1 GiB (December 27) | 6.3 us / 624 MiB/s | 6.4 / 612 | 7.9 / 493 | 7 us / 500 MiB/s |
 
 The README's L3 latency leaves out m8g's 93 ns, probably a neighbour using the 36 MiB L3
 that the whole socket shares: the same benchmark took 21-22 ns on December 27, 2026, and
@@ -100,6 +107,11 @@ that the whole socket shares: the same benchmark took 21-22 ns on December 27, 2
 Contended means two threads. More of them queue up: on December 27, 48 threads on the x86
 VMs took ~1 us per atomic increment and 4-8 us per lock, while the total stayed around 50M
 increments and 10M locks a second. That was a throwaway tool; the benchmark here stops at two.
+
+A 2 MiB page faults in 37-235 us, 3-11x less than the 512 small pages it replaces. A regex
+with a literal in it, `timeout after \d+ ms`, scans 1 GiB at 8.0 / 17.1 / 19.8 GiB/s, like the
+plain substring. Without one, `[a-z]+\d{3}[a-z]`, there is nothing for SIMD to look for: a
+state machine does one table lookup per byte, each waiting for the last, at ~5 cycles.
 
 A futex round trip is two wake-ups, so the README halves it: a context switch
 costs ~1 us, and waking a thread on another core ~2 us. Graviton4's AES-GCM
@@ -304,6 +316,7 @@ sweeps above), which the README's table doesn't show:
 | Serialize, Deserialize | 1 GiB/s, 500 MiB/s | 1 event (two Protobuf events peak at 1.1-2.3 GiB/s; JSON and 1 MiB batches run at 1-1.4) |
 | Parquet encode / decode | 300 MiB/s, 2 GiB/s | 64 KiB page |
 | Sort | 300 MiB/s | 1 GiB (the size, not the peak) |
+| Search Text, substring / regex | 15 GiB/s / 500 MiB/s | 1 GiB, from memory (in cache a substring search reaches 25-43 GiB/s at 4 KiB) / 1 KiB |
 
 Network SSDs go as fast as you provision them, up to the VM's cap: 1.7 GiB/s on gp3 and 2.3
 on both Hyperdisks (below), which the README calls 2 GiB/s. d3's random read tops out at
@@ -1063,7 +1076,7 @@ Spot in a cloud's home region can be far from the median: `m4-megamem` is \$35 i
 the median. `m3` has no 1-year discount listed, and its local SSD is attached and priced separately. B200 spot is from us-west-2 and us-east-2 (\$43-86/h per instance; us-east-1
 had one zone at \$167/h). The unit rows come from the differences: the SSD in
 `m8id` over `m8i` is \$0.15 / \$0.11 per GB, and memory in `r8i` over `m8i` is
-\$3 / \$2 per GiB. The README's \$ / TiB table is arithmetic on the README's own numbers: for example, HDD Sequential Read is 1 TiB / 200 MiB/s = 5,243 s x (2 vCPU x \$100) / 2.6M s = \$0.4, and Blob Storage, Regional Read (128 KiB) is 8.4M GETs x \$0.4 / 1M + 341 s of a \$1,920 VM = \$3.6. A network disk row pays for just enough VM: `m8i` guarantees ~39 MB/s of EBS per vCPU (156 MB/s on 4 vCPU, 1,875 on 48; it can burst to 1,250 on any size), so 1 TiB takes 28,000 vCPU-seconds, \$0.43 on-demand, whatever the VM's size. Random reads of 8 KiB hit the VM's IOPS cap first, [1,250 per vCPU on `m8i`](https://docs.aws.amazon.com/ec2/latest/instancetypes/gp.html) and [3,333 on C4](https://docs.cloud.google.com/compute/docs/disks/hyperdisk-perf-limits) at 48 vCPU, so ~2,000: 67,000 vCPU-seconds, \$1.02. Rent is for the read's duration: a zonal SSD disk is 1 TiB x \$0.1 + 13,000 extra IOPS x \$0.005 + 1,875 extra MiB/s x \$0.04 = \$250 a month, which is \$0.05 per TiB read at 2 GiB/s and \$0.80 at the 125 MiB/s that 16k IOPS of 8 KiB make, and regional is twice that. Until December 27, 2026 the random rows were priced at the latency table's throughput, which takes requests far larger than the size they name. gp3's IOPS and throughput prices are from AWS's API, and Hyperdisk Balanced's from Google's pricing page. The regional ones are 2x, which I couldn't confirm for `us-central1`. Blob rent while reading is \$0.003-0.01 per TiB. One d3en drive (`d3en.xlarge`, 12.7 TiB, November 7) read 250 MiB/s sequentially and took 13 ms per random read up to 256 KiB (17 ms at 1 MiB), reaching 139 MiB/s at 4 MiB. Averaged with the d3's drive, that still rounds to the README's 200 and 100 MiB/s. SSD, storage-optimized per GB is what the drives add over the same CPUs without them: \$0.084 (`i8g` over `r8g`), \$0.070 (`i8ge` over `r8g`), \$0.088 (`i7i` over `r7i`) and \$0.075 (`i7ie` over `r7i`). On spot, the shape's extra cost over Memory is \$0-0.01 at p75. Cross-Zone is \$0.01 per GB on GCP, and on AWS \$0.01 for each side, so the README has the higher \$0.02. HDD per GB is that shape's whole price: \$0.014 on-demand, \$0.010 for 1 year and \$0.004 on spot. Graviton (`c8g`, `m8g`, `r8g`) is ~15% cheaper on-demand. GCP's equivalents of
+\$3 / \$2 per GiB. The README's \$ / TiB table is arithmetic on the README's own numbers: for example, HDD Sequential Read is 1 TiB / 200 MiB/s = 5,243 s x (2 vCPU x \$100) / 2.6M s = \$0.4, and Blob Storage, Regional Read (128 KiB) is 8.4M GETs x \$0.4 / 1M + 341 s of a \$1,920 VM = \$3.6. A network disk row pays for just enough VM: `m8i` guarantees ~39 MB/s of EBS per vCPU (156 MB/s on 4 vCPU, 1,875 on 48; it can burst to 1,250 on any size), so 1 TiB takes 28,000 vCPU-seconds, \$0.43 on-demand, whatever the VM's size. Random reads of 8 KiB hit the VM's IOPS cap first, [1,250 per vCPU on `m8i`](https://docs.aws.amazon.com/ec2/latest/instancetypes/gp.html) and [3,333 on C4](https://docs.cloud.google.com/compute/docs/disks/hyperdisk-perf-limits) at 48 vCPU, so ~2,000: 67,000 vCPU-seconds, \$1.02. Rent is for the read's duration: a zonal SSD disk is 1 TiB x \$0.1 + 13,000 extra IOPS x \$0.005 + 1,875 extra MiB/s x \$0.04 = \$250 a month, which is \$0.05 per TiB read at 2 GiB/s and \$0.80 at the 125 MiB/s that 16k IOPS of 8 KiB make, and regional is twice that. Until December 27, 2026 the random rows were priced at the latency table's throughput, which takes requests far larger than the size they name. gp3's IOPS and throughput prices are from AWS's API, and Hyperdisk Balanced's from Google's pricing page. The regional ones are 2x, which I couldn't confirm for `us-central1`. Blob rent while reading is \$0.003-0.01 per TiB. One d3en drive (`d3en.xlarge`, 12.7 TiB, November 7) read 250 MiB/s sequentially and took 13 ms per random read up to 256 KiB (17 ms at 1 MiB), reaching 139 MiB/s at 4 MiB. Averaged with the d3's drive, that still rounds to the README's 200 and 100 MiB/s. SSD, storage-optimized per GB is what the drives add over the same CPUs without them: \$0.084 (`i8g` over `r8g`), \$0.070 (`i8ge` over `r8g`), \$0.088 (`i7i` over `r7i`) and \$0.075 (`i7ie` over `r7i`). On spot, the shape's extra cost over Memory is \$0-0.01 at p75. Cross-Zone is \$0.01 per GB on GCP, and on AWS \$0.01 for each side, so the README has the higher \$0.02. NAT gateways charge \$0.045 per GB in either direction on [AWS](https://aws.amazon.com/vpc/pricing/), [GCP](https://cloud.google.com/nat/pricing) and Azure, plus up to ~\$33 a month each. HDD per GB is that shape's whole price: \$0.014 on-demand, \$0.010 for 1 year and \$0.004 on spot. Graviton (`c8g`, `m8g`, `r8g`) is ~15% cheaper on-demand. GCP's equivalents of
 the SSD shapes are `c4-standard-*-lssd` (General, SSD), `c4-highmem-*-lssd`
 (Memory, SSD: 8 GiB and ~60 GB per vCPU) and Z3 (SSD, High). Above 8 GiB per
 vCPU, local SSD comes only on `x2gd` / `x2idn` / `x2iedn` (AWS, 16-32 GiB,
