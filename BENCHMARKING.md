@@ -1040,11 +1040,57 @@ the SSD shapes are `c4-standard-*-lssd` (General, SSD), `c4-highmem-*-lssd`
 vCPU, local SSD comes only on `x2gd` / `x2idn` / `x2iedn` (AWS, 16-32 GiB,
 30-60 GB SSD per vCPU) and GCP M1 / M3 (15-30 GiB, up to 8 x 375 GB attached).
 
-## Blob storage rows (March 2026)
+## Blob storage rows
 
 The blob storage benchmark code isn't in this repository yet; this describes
-the setup behind the README's blob rows. A latency probe ran from a VM in the
-same region with 128 requests in flight on warm connections, from March 10 to
+the setup behind the README's blob rows.
+
+### Latency, one request at a time (December 2026)
+
+On December 27, 2026, the March probes (below) sent one request at a time on a warm
+connection, like the README's other latencies: S3 and S3 Express One Zone from an
+m8i.12xlarge in `us-west-2`, GCS gRPC and GCS Rapid from a c4-standard-48 in
+`us-central1-c`, each in its zonal bucket's zone. p99 (p50) of one run of 30-60
+seconds per cell, 420 to 14,000 requests:
+
+| 128 KiB | S3 | GCS gRPC | S3 Express One Zone | GCS Rapid | README, Regional / Zonal |
+| --- | --- | --- | --- | --- | --- |
+| Read | 116 (28) ms | 94 (35) | 7 (4) | 20 (10) | 100 / 20 ms |
+| Write | 60 (27) | 85 (60) | 12 (7) | 83 (57) | 100 / 100 ms |
+| Conditional write (if-match) | 61 (40) | 99 (65) | 8 (7) | 100 (69) | 100 / 100 ms |
+| List 1000 keys, March | 131 (78) | 87 (42) | 27 (23) | 152-189 (69) | 150 / 150 ms |
+
+The README takes the slowest provider's p99 and rounds it. (Azure, only measured in
+March, took 174 ms to list.) Before, it averaged the providers at 128 requests in flight,
+which made Zonal Read 50 ms and both Write rows 200 ms. Caveats:
+
+- The GCS write p99s are thin: the slowest 4-7 requests of one run, on a Sunday. If-match
+  also ran one at a time in March, on weekdays, and took 152 ms on S3 and 105 on GCS.
+- Reads cycle through 512 objects, so some come from a cache. In November, S3 took 110 ms
+  at p50 and ~200 ms at p99 on objects from March, but on only 7 of them ([below](#hdd-network-disk-and-s3)).
+- A GCS Rapid write creates and closes an object. Google says [appending to an open
+  one](https://docs.cloud.google.com/storage/docs/rapid/rapid-bucket) takes under 1 ms; that
+  wasn't measured.
+
+With 128 requests in flight, the same day:
+
+| 128 KiB | S3 | GCS gRPC | S3 Express One Zone | GCS Rapid |
+| --- | --- | --- | --- | --- |
+| Read | 41 (25) ms | 39 (15) | 25 (22) | 16 (8) |
+| Write | 70 (31) | 159 (56) | 154 (29) | 534 (65) |
+
+On S3 and S3 Express that measures the probe, which runs on one thread and stops at
+5,100-5,700 reads/s or 3,600-3,900 writes/s on both, although S3 Express is 4-6x faster
+one at a time. From 16 processes with 8 in flight each, S3 Express reads took 5-6 ms at
+p50 and 11-15 ms at p99. On GCS, parallel writes leave the p50 alone and stretch the
+tail. They started at 1,800 writes/s (1,200 on Rapid) on a new prefix, and a GCS bucket
+takes [~1,000/s](https://docs.cloud.google.com/storage/docs/request-rate) until it has
+scaled up, which may be why.
+
+### March 2026: lists, throughput and 128 in flight
+
+A latency probe ran from a VM in the same region with 128 requests in flight on warm
+connections (one for if-match and lists), from March 10 to
 20, 2026. It swept GETs, PUTs and conditional PUTs over 8 KiB to 8 MiB for 300
 seconds per row, listed one random 1000-key page per sample of a 1M-key
 namespace, and read random 128 KiB- and 8 MiB-aligned ranges of 128 objects of
@@ -1056,18 +1102,14 @@ over runs:
 | --- | --- | --- | --- | --- | --- |
 | Read 128 KiB | 77 (58) ms | 56 (16) | 97 (66) | 60 (50) | 26-27 (12-13) |
 | Write 128 KiB | 154 (64) | 373 (66) | 38 (22) | 104 (51) | 164-333 (80-85) |
-| Conditional write (if-match) 128 KiB | - | 105 (63) | 20 (8) | 33 (6) | 93-97 (64-67) |
+| Conditional write (if-match) 128 KiB | 152 (41) | 105 (63) | 20 (8) | 33 (6) | 93-97 (64-67) |
 | Conditional write (if-none-match) 128 KiB | 124 (46) | 153 (60) | 330 (23) | 484 (35) | 149-469 (72-75) |
 | List 1000 keys | 131 (78) | 87 (42) | 174 (88) | 27 (23) | 152-189 (69) |
 
-The README rows average the providers' p99s and round. Zonal buckets win on
-reads (50 ms against 100 ms) and S3 Express on lists (27 ms), but zonal writes
-are no faster than regional ones: both average ~180-190 ms, hence 200 ms. The
-Conditional Write rows (100 ms) are if-match, a compare-and-swap on one object,
-one at a time: S3 Express 12-54 ms p99 (6 ms p50), GCS Rapid 93-97 ms (64-67
-ms), GCS 105 ms and Azure 20 ms; S3 Standard has no if-match, and its
-if-none-match took 124 ms. The zonal row used to be 500 ms, from if-none-match
-at 128 creates in flight, where S3 Express is 35 ms p50 but 484 ms p99 (no
+At 128 in flight the S3 and S3 Express columns are the probe's limit here too: every
+p50 works out to 2,000-2,600 requests/s. If-match is a compare-and-swap on one object, one
+at a time: S3 Express took 12-54 ms at p99 (6 ms p50). If-none-match creates new objects,
+128 at once, where S3 Express is 35 ms p50 but 484 ms p99 (no
 retries; every sample took one attempt). Two GCS Rapid if-match runs that
 pushed ~430 writes/s at one object had p99s of 7.6-8.4 s (max 80 s); one at a
 time it took 14 writes/s with no errors. One run had 31% of its writes fail

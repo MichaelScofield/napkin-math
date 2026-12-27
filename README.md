@@ -24,8 +24,9 @@ newsletter.
 Below are numbers rounded for memorization, not faux precision. Last measured
 in October-November 2026, averaged over GCP C4 and AWS m8i (x86) and m8g
 (Graviton4), 48 vCPU each, and their local-SSD variants; network disks on
-Hyperdisk, EBS and pd-standard, HDDs on an AWS d3. Blob storage was measured in
-March 2026, and the GPU rows are NVIDIA's specs. Most cells are one run per
+Hyperdisk, EBS and pd-standard, HDDs on an AWS d3. Blob storage latency is the
+slowest provider's, from December 2026 (lists and throughput from March), and the
+GPU rows are NVIDIA's specs. Most cells are one run per
 machine, so trust the order of magnitude more than the digit. See
 [BENCHMARKING.md](BENCHMARKING.md) to run them yourself.
 
@@ -61,7 +62,7 @@ machine, so trust the order of magnitude more than the digit. See
 | SSD Sequential Write (8 KiB), 1 thread                                  | 40 μs   | 3 GiB/s    |
 | Network Same-Zone (32 KiB)                                              | 250 μs  | 3 GiB/s    |
 | Network Cross-Zone (64 KiB)                                             | 1 ms    | 3 GiB/s    |
-| Blob Storage, Zonal Read (128 KiB)                                      | 50 ms   | 3 GiB/s    |
+| Blob Storage, Zonal Read (128 KiB)                                      | 20 ms   | 3 GiB/s    |
 | Network Cross-Region, Same-Continent (1 MiB)\*                          | 50 ms   | 3 GiB/s    |
 | Blob Storage, Regional Read (128 KiB)                                   | 100 ms  | 3 GiB/s    |
 | Network Cross-Region, Cross-Atlantic (1 MiB)\*                          | 100 ms  | 3 GiB/s    |
@@ -69,8 +70,8 @@ machine, so trust the order of magnitude more than the digit. See
 | CPU Hash, crypto-safe (SHA-256, 64 B), 1 thread                         | 100 ns  | 2 GiB/s    |
 | CPU Decompress (lz4, zstd -1, 4 KiB), 1 thread                          | 3 μs    | 2 GiB/s    |
 | CPU Decode Parquet (dictionary + zstd, 4 KiB page), 1 thread            | 10 μs   | 2 GiB/s    |
-| Blob Storage, Regional Write (128 KiB)                                  | 200 ms  | 2 GiB/s    |
-| Blob Storage, Zonal Write (128 KiB)                                     | 200 ms  | 2 GiB/s    |
+| Blob Storage, Regional Write (128 KiB)                                  | 100 ms  | 2 GiB/s    |
+| Blob Storage, Zonal Write (128 KiB)                                     | 100 ms  | 2 GiB/s    |
 | CPU Serialize (JSON, Protobuf, 256 B), 1 thread                         | 200 ns  | 1 GiB/s    |
 | Network Disk, Regional Random Read (8 KiB), 1 thread                    | 1 ms    | 1 GiB/s    |
 | Network Disk, Regional Sequential Read (8 KiB), 1 thread                | 1 ms    | 1 GiB/s    |
@@ -118,8 +119,8 @@ machine, so trust the order of magnitude more than the digit. See
 | CPU TLS 1.3 Handshake (+1 RTT)                                          | 300 μs  |            |
 | Blob Storage, Regional Conditional Write (128 KiB)                      | 100 ms  |            |
 | Blob Storage, Zonal Conditional Write (128 KiB)                         | 100 ms  |            |
-| Blob Storage, Zonal List (1000 keys)                                    | 100 ms  |            |
 | Blob Storage, Regional List (1000 keys)                                 | 150 ms  |            |
+| Blob Storage, Zonal List (1000 keys)                                    | 150 ms  |            |
 
 † pwrite + fdatasync into a preallocated file; one thread keeps 32 in flight
 with io_uring, and the latency is one at a time. Cloud SSDs and most network
@@ -171,7 +172,9 @@ one to its backend.
 
 One TCP flow gets the VM's bandwidth on GCP but 5 Gbit/s (600 MiB/s) on AWS
 outside a placement group, and 3 MiB / RTT across regions with default buffers (\*). Blob Storage
-latency is from the same region; Zonal is S3 Express One Zone and GCS Rapid.
+latency is from the same region; Zonal is S3 Express One Zone and GCS Rapid. S3
+Express reads and writes in ~10 ms, but creating an object on GCS Rapid takes as long
+as on regional GCS, and ~500 ms at p99 with 128 writes in flight.
 Conditional writes are compare-and-swap on one object, one at a time; regional
 GCS also allows only ~1 write per second to the same object. Region-to-region
 latencies: [cloudping](https://www.cloudping.co/).
