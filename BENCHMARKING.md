@@ -69,7 +69,7 @@ noted:
 
 | | C4 | m8i | m8g | README |
 | --- | --- | --- | --- | --- |
-| L1 / L2 / L3 latency (16 KiB / 256 KiB / 8 MiB) | 1.5 / 4.3 / 25 ns | 1.6 / 4.4 / 35 ns | 1.8 / 4.1 / 93 ns | 2 / 5 / 50 ns |
+| L1 / L2 / L3 latency (16 KiB / 256 KiB / 8 MiB) | 1.5 / 4.3 / 25 ns | 1.6 / 4.4 / 35 ns | 1.8 / 4.1 / 93 ns | 2 / 5 / 30 ns |
 | L1 / L2 / L3 read | 330 / 169 / 37 GiB/s | 300 / 175 / 28 | 101 / 76 / 51 | 200 / 150 / 40 |
 | Memory read, 1 thread / 48 threads | 18.2 / 152 GiB/s | 21.4 / 203 | 28.6 / 293 | 30 / 200 (below) |
 | Memory write, 1 thread / 48 threads (non-temporal on x86) | 28.1 / 100 GiB/s | 22.0 / 150 | 59.0 / 321 | 30 / 200 |
@@ -91,6 +91,15 @@ noted:
 | futex round trip, same core / cross core | 1.50 / 3.07 us | 1.41 / 3.92 | 1.80 / 5.04 | 1 / 2 us per switch |
 | Thread spawn + join / process spawn + wait | 31 / 345 us | 43 / 430 | 25 / 311 | 30 / 300 |
 | Loopback TCP connect / TLS 1.3 handshake (both sides) | 8.7 / 273 us | 8.2 / 281 | 11.9 / 296 | 10 / 300 |
+
+The README's L3 latency leaves out m8g's 93 ns, probably a neighbour using the 36 MiB L3
+that the whole socket shares: the same benchmark took 21-22 ns on December 27, 2026, and
+[Spare Cores](https://keeper.sparecores.net/server/aws/m8g.12xlarge/benchmarks) measured
+84.5 ns on this size but 24 on the ones that fill a socket.
+
+Contended means two threads. More of them queue up: on December 27, 48 threads on the x86
+VMs took ~1 us per atomic increment and 4-8 us per lock, while the total stayed around 50M
+increments and 10M locks a second. That was a throwaway tool; the benchmark here stops at two.
 
 A futex round trip is two wake-ups, so the README halves it: a context switch
 costs ~1 us, and waking a thread on another core ~2 us. Graviton4's AES-GCM
@@ -215,8 +224,9 @@ time; 4 / 8 / 16 / 32 / 64 / 128 / 256 KiB / 1 MiB), and random 1 MiB QD32:
 
 Sequential reads, 4 KiB to 256 KiB: C4 47-139 us, m8id 40-146, m8gd 15-77, Hyperdisk 299-747, gp3
 634-1575, Hyperdisk HA 377-902, pd-standard 373-663, d3 63-1268. Averaged, SSD reads
-are 34 us at 4 KiB and 46 at 8 KiB. Regional disk reads use the zonal rows: AWS has no regional block storage, and
-Hyperdisk HA reads as fast as Hyperdisk. Reads of never-written blocks skip the disk
+are 34 us at 4 KiB and 46 at 8 KiB. The regional disk rows are Hyperdisk HA's, which reads
+as fast as Hyperdisk; AWS's multi-AZ volumes aren't measured (below). Reads of never-written
+blocks skip the disk
 (pd-standard answered in 145 us), so write the range first. EBS st1 read in 5-13 ms
 up to 256 KiB even sequentially, and wrote in 1.2-1.9 ms; the README's network HDD
 rows are pd-standard. HDD durable writes reach 69 MiB/s with 1 MiB commits.
@@ -277,10 +287,10 @@ sweeps above), which the README's table doesn't show:
 | --- | --- | --- |
 | SSD Sequential Read / Write | 5 / 3 GiB/s | 16 / 4 KiB |
 | SSD Random Read / Write | 5 / 3 GiB/s | 16 / 8 KiB |
-| Network Disk, Zonal Sequential Read / Write | 1 / 1 GiB/s | 16 / 32 KiB |
-| Network Disk, Zonal Random Read / Write | 1 / 1 GiB/s | 64 / 64 KiB (gp3's 16k IOPS; Hyperdisk's 80k needs 32 KiB) |
-| Network Disk, Regional Sequential Read / Write | 1 / 1 GiB/s | 16 / 32 KiB |
-| Network Disk, Regional Random Read / Write | 1 / 1 GiB/s | 32 / 32 KiB |
+| Network Disk, Zonal Sequential Read / Write | 2 / 2 GiB/s | 1 MiB (the only size run at this speed) |
+| Network Disk, Zonal Random Read / Write | 2 / 2 GiB/s | 128 / 128 KiB (what gp3's 16k IOPS need) |
+| Network Disk, Regional Sequential Read / Write | 2 / 2 GiB/s | 1 MiB (the only size run at this speed) |
+| Network Disk, Regional Random Read / Write | 2 / 2 GiB/s | 128 / 128 KiB (the smallest size run at this speed) |
 | Network Disk, HDD Sequential Read / Write | 250 / 250 (regional 200) MiB/s | 4 / 4 KiB |
 | Network Disk, HDD Random Read / Write | 250 / 250 (regional 200) MiB/s | 256 / 128 KiB |
 | HDD Sequential Read / Write | 200 / 200 MiB/s | 4 KiB / 1 MiB |
@@ -295,9 +305,9 @@ sweeps above), which the README's table doesn't show:
 | Parquet encode / decode | 300 MiB/s, 2 GiB/s | 64 KiB page |
 | Sort | 300 MiB/s | 1 GiB (the size, not the peak) |
 
-Regional Hyperdisk reaches 1.6 GiB/s, its provisioned limit, and zonal gp3 1 GiB/s;
-the README calls all of them 1 GiB/s. d3's random read tops out at 88 MiB/s at 4 MiB
-and falls to 80 at 16 MiB.
+Network SSDs go as fast as you provision them, up to the VM's cap: 1.7 GiB/s on gp3 and 2.3
+on both Hyperdisks (below), which the README calls 2 GiB/s. d3's random read tops out at
+88 MiB/s at 4 MiB and falls to 80 at 16 MiB.
 
 GPU memory and NVLink have no latency: those rows are NVIDIA's specs.
 
@@ -530,15 +540,34 @@ new gp3 with the same provisioning; the pd-standard ones below on new disks.) Se
 ~0.9-1.3 ms to every write, the round trip to its
 second zone, and matches the zonal one on reads and throughput. Network disks
 cap random I/O at the provisioned IOPS, reads and writes alike. The README
-averages the clouds and rounds: zonal is Hyperdisk and gp3 (a durable 8 KiB
-write takes 337 us and 1.0 ms, the README's 500 us), and regional is Hyperdisk
-HA (1.25 ms, the README's 1 ms). Azure Premium SSD P30 on October 27 took 1.89
+averages the clouds and rounds: zonal is Hyperdisk and gp3, and regional is
+Hyperdisk HA. Azure Premium SSD P30 on October 27 took 1.89
 ms LRS and 2.01 ms ZRS for 64 KiB from one writer. Azure's P30s (5000
 IOPS / 200 MB/s) were slower than either Hyperdisk at every queue depth, and
-ZRS wrote within ~10% of LRS. AWS has no regional block storage: EBS volumes
-live in one zone.
+ZRS wrote within ~10% of LRS. AWS now sells
+[multi-AZ volumes](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-multi-az-volumes.html)
+too, gp3 at \$0.16 per GB and io2 at \$0.25, which aren't measured here;
+[one test](https://dev.classmethod.jp/en/articles/ebs-multi-az-volumes-az-pair-latency/) has
+their 4 KiB writes at 1.5-2.3 ms against ~0.8 in one zone, so the README's ~1 ms for the
+second zone holds.
 
-Network HDDs, the same day: 2 TB pd-standard zonal and regional (replicas in
+The Hyperdisks and gp3 above were provisioned below what the VMs can drive. On December 27,
+2026, gp3 ran again at 2,000 MiB/s, [its limit since September 2025](https://aws.amazon.com/about-aws/whats-new/2025/09/amazon-ebs-size-provisioned-performance-gp3-volumes),
+and both Hyperdisks at 2,400 MiB/s, [the limit of a 48 vCPU C4](https://docs.cloud.google.com/compute/docs/disks/hyperdisk-perf-limits),
+with the same IOPS and VM types. The README's throughput comes from this run and its
+latency from November's (MiB/s, 32 in flight, 128 at 128 KiB):
+
+| | Hyperdisk Zonal | Hyperdisk Regional | EBS gp3 |
+| --- | --- | --- | --- |
+| Sequential read / write, 1 MiB | 2,399 / 2,401 | 2,401 / 2,398 | 1,762 / 1,788 |
+| Random read / write, 1 MiB | 2,349 / 2,400 | 2,401 / 2,400 | 1,663 / 1,788 |
+| Random read / write, 128 KiB | 2,402 / 2,325 | 2,401 / 2,397 | 1,686 / 1,664 |
+| Durable write, 1 MiB / 64 KiB | 2,461 / 2,446 | 2,468 / 1,239 | 1,934 / 1,152 |
+
+The m8i.12xlarge stops gp3 at 1,875 MB/s (1,788 MiB/s). At 64 KiB, gp3 runs out of IOPS and
+regional Hyperdisk out of requests: 32 of them at 1.6 ms each.
+
+Network HDDs, on November 4: 2 TB pd-standard zonal and regional (replicas in
 `us-central1-c` and `us-central1-a`) on an n2d-standard-48 (C4 can't attach
 Persistent Disk), and a 2 TiB EBS st1 on the m8i.12xlarge:
 
@@ -1034,7 +1063,7 @@ Spot in a cloud's home region can be far from the median: `m4-megamem` is \$35 i
 the median. `m3` has no 1-year discount listed, and its local SSD is attached and priced separately. B200 spot is from us-west-2 and us-east-2 (\$43-86/h per instance; us-east-1
 had one zone at \$167/h). The unit rows come from the differences: the SSD in
 `m8id` over `m8i` is \$0.15 / \$0.11 per GB, and memory in `r8i` over `m8i` is
-\$3 / \$2 per GiB. The README's \$ / TiB table is arithmetic on the README's own numbers: for example, HDD Sequential Read is 1 TiB / 200 MiB/s = 5,243 s x (2 vCPU x \$100) / 2.6M s = \$0.4, and Blob Storage, Regional Read (128 KiB) is 8.4M GETs x \$0.4 / 1M + 341 s of a \$1,920 VM = \$3.6. A network disk row pays for just enough VM: `m8i` guarantees ~39 MB/s of EBS per vCPU (156 MB/s on 4 vCPU, 1,875 on 48; it can burst to 1,250 on any size), so 1 TiB takes 28,000 vCPU-seconds, \$0.43 on-demand, whatever the VM's size. Rent is for the read's duration: a zonal SSD disk is 1 TiB x \$0.1 + 13,000 extra IOPS x \$0.005 + 875 extra MiB/s x \$0.04 = \$202 a month, \$0.08 per TiB read at 1 GiB/s, and regional is twice that. gp3's IOPS and throughput prices are from AWS's API, and Hyperdisk Balanced's from Google's pricing page. The regional ones are 2x, which I couldn't confirm for `us-central1`. Blob rent while reading is \$0.003-0.01 per TiB. One d3en drive (`d3en.xlarge`, 12.7 TiB, November 7) read 250 MiB/s sequentially and took 13 ms per random read up to 256 KiB (17 ms at 1 MiB), reaching 139 MiB/s at 4 MiB. Averaged with the d3's drive, that still rounds to the README's 200 and 100 MiB/s. SSD, storage-optimized per GB is the shape's extra cost over Memory, at the same 8 GiB per vCPU. On spot that's \$0-0.01 at p75. HDD per GB is that shape's whole price: \$0.014 on-demand, \$0.010 for 1 year and \$0.004 on spot. Graviton (`c8g`, `m8g`, `r8g`) is ~15% cheaper on-demand. GCP's equivalents of
+\$3 / \$2 per GiB. The README's \$ / TiB table is arithmetic on the README's own numbers: for example, HDD Sequential Read is 1 TiB / 200 MiB/s = 5,243 s x (2 vCPU x \$100) / 2.6M s = \$0.4, and Blob Storage, Regional Read (128 KiB) is 8.4M GETs x \$0.4 / 1M + 341 s of a \$1,920 VM = \$3.6. A network disk row pays for just enough VM: `m8i` guarantees ~39 MB/s of EBS per vCPU (156 MB/s on 4 vCPU, 1,875 on 48; it can burst to 1,250 on any size), so 1 TiB takes 28,000 vCPU-seconds, \$0.43 on-demand, whatever the VM's size. Random reads of 8 KiB hit the VM's IOPS cap first, [1,250 per vCPU on `m8i`](https://docs.aws.amazon.com/ec2/latest/instancetypes/gp.html) and [3,333 on C4](https://docs.cloud.google.com/compute/docs/disks/hyperdisk-perf-limits) at 48 vCPU, so ~2,000: 67,000 vCPU-seconds, \$1.02. Rent is for the read's duration: a zonal SSD disk is 1 TiB x \$0.1 + 13,000 extra IOPS x \$0.005 + 1,875 extra MiB/s x \$0.04 = \$250 a month, which is \$0.05 per TiB read at 2 GiB/s and \$0.80 at the 125 MiB/s that 16k IOPS of 8 KiB make, and regional is twice that. Until December 27, 2026 the random rows were priced at the latency table's throughput, which takes requests far larger than the size they name. gp3's IOPS and throughput prices are from AWS's API, and Hyperdisk Balanced's from Google's pricing page. The regional ones are 2x, which I couldn't confirm for `us-central1`. Blob rent while reading is \$0.003-0.01 per TiB. One d3en drive (`d3en.xlarge`, 12.7 TiB, November 7) read 250 MiB/s sequentially and took 13 ms per random read up to 256 KiB (17 ms at 1 MiB), reaching 139 MiB/s at 4 MiB. Averaged with the d3's drive, that still rounds to the README's 200 and 100 MiB/s. SSD, storage-optimized per GB is what the drives add over the same CPUs without them: \$0.084 (`i8g` over `r8g`), \$0.070 (`i8ge` over `r8g`), \$0.088 (`i7i` over `r7i`) and \$0.075 (`i7ie` over `r7i`). On spot, the shape's extra cost over Memory is \$0-0.01 at p75. Cross-Zone is \$0.01 per GB on GCP, and on AWS \$0.01 for each side, so the README has the higher \$0.02. HDD per GB is that shape's whole price: \$0.014 on-demand, \$0.010 for 1 year and \$0.004 on spot. Graviton (`c8g`, `m8g`, `r8g`) is ~15% cheaper on-demand. GCP's equivalents of
 the SSD shapes are `c4-standard-*-lssd` (General, SSD), `c4-highmem-*-lssd`
 (Memory, SSD: 8 GiB and ~60 GB per vCPU) and Z3 (SSD, High). Above 8 GiB per
 vCPU, local SSD comes only on `x2gd` / `x2idn` / `x2iedn` (AWS, 16-32 GiB,

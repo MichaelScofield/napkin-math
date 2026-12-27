@@ -22,13 +22,12 @@ newsletter.
 ## Numbers
 
 Below are numbers rounded for memorization, not faux precision. Last measured
-in October-November 2026, averaged over GCP C4 and AWS m8i (x86) and m8g
+in October-December 2026, averaged over GCP C4 and AWS m8i (x86) and m8g
 (Graviton4), 48 vCPU each, and their local-SSD variants; network disks on
 Hyperdisk, EBS and pd-standard, HDDs on an AWS d3. Blob storage latency is the
-slowest provider's, from December 2026 (lists and throughput from March), and the
-GPU rows are NVIDIA's specs. Most cells are one run per
-machine, so trust the order of magnitude more than the digit. See
-[BENCHMARKING.md](BENCHMARKING.md) to run them yourself.
+slowest provider's (lists and throughput are from March 2026), and the GPU rows are
+NVIDIA's specs. Most cells are one run per machine, so trust the order of magnitude
+more than the digit. See [BENCHMARKING.md](BENCHMARKING.md) to run them yourself.
 
 | Operation                                                               | Latency | Throughput |
 | ----------------------------------------------------------------------- | ------- | ---------- |
@@ -45,7 +44,7 @@ machine, so trust the order of magnitude more than the digit. See
 | CPU Decode Bitpacked Integers (512 B), 1 thread                         | 10 ns   | 50 GiB/s   |
 | GPU ↔ GPU Network, RDMA (400 Gbit/s)                                    | 5 μs    | 50 GiB/s   |
 | GPU ↔ CPU Transfer, PCIe (B200)                                         | 10 μs   | 50 GiB/s   |
-| L3 Cache Read (64 B), 1 thread                                          | 50 ns   | 40 GiB/s   |
+| L3 Cache Read (64 B), 1 thread                                          | 30 ns   | 40 GiB/s   |
 | Memory Sequential Read (64 B), 1 thread                                 | 5 ns    | 30 GiB/s   |
 | Memory Sequential Write (64 B), 1 thread                                | 10 ns   | 30 GiB/s   |
 | Memory Random Write (64 B), 1 thread                                    | 150 ns  | 30 GiB/s   |
@@ -70,19 +69,19 @@ machine, so trust the order of magnitude more than the digit. See
 | CPU Hash, crypto-safe (SHA-256, 64 B), 1 thread                         | 100 ns  | 2 GiB/s    |
 | CPU Decompress (lz4, zstd -1, 4 KiB), 1 thread                          | 3 μs    | 2 GiB/s    |
 | CPU Decode Parquet (dictionary + zstd, 4 KiB page), 1 thread            | 10 μs   | 2 GiB/s    |
+| Network Disk, Regional Random Read (8 KiB), 1 thread                    | 1 ms    | 2 GiB/s    |
+| Network Disk, Regional Sequential Read (8 KiB), 1 thread                | 1 ms    | 2 GiB/s    |
+| Network Disk, Zonal Random Read (8 KiB), 1 thread                       | 1 ms    | 2 GiB/s    |
+| Network Disk, Zonal Random Write (8 KiB), 1 thread                      | 1 ms    | 2 GiB/s    |
+| Network Disk, Zonal Sequential Durable Write (8 KiB), 1 thread†         | 1 ms    | 2 GiB/s    |
+| Network Disk, Zonal Sequential Read (8 KiB), 1 thread                   | 1 ms    | 2 GiB/s    |
+| Network Disk, Zonal Sequential Write (8 KiB), 1 thread                  | 1 ms    | 2 GiB/s    |
+| Network Disk, Regional Random Write (8 KiB), 1 thread                   | 2 ms    | 2 GiB/s    |
+| Network Disk, Regional Sequential Durable Write (8 KiB), 1 thread†      | 2 ms    | 2 GiB/s    |
+| Network Disk, Regional Sequential Write (8 KiB), 1 thread               | 2 ms    | 2 GiB/s    |
 | Blob Storage, Regional Write (128 KiB)                                  | 100 ms  | 2 GiB/s    |
 | Blob Storage, Zonal Write (128 KiB)                                     | 100 ms  | 2 GiB/s    |
 | CPU Serialize (JSON, Protobuf, 256 B), 1 thread                         | 200 ns  | 1 GiB/s    |
-| Network Disk, Regional Random Read (8 KiB), 1 thread                    | 1 ms    | 1 GiB/s    |
-| Network Disk, Regional Sequential Read (8 KiB), 1 thread                | 1 ms    | 1 GiB/s    |
-| Network Disk, Zonal Random Read (8 KiB), 1 thread                       | 1 ms    | 1 GiB/s    |
-| Network Disk, Zonal Random Write (8 KiB), 1 thread                      | 1 ms    | 1 GiB/s    |
-| Network Disk, Zonal Sequential Durable Write (8 KiB), 1 thread†         | 1 ms    | 1 GiB/s    |
-| Network Disk, Zonal Sequential Read (8 KiB), 1 thread                   | 1 ms    | 1 GiB/s    |
-| Network Disk, Zonal Sequential Write (8 KiB), 1 thread                  | 1 ms    | 1 GiB/s    |
-| Network Disk, Regional Random Write (8 KiB), 1 thread                   | 2 ms    | 1 GiB/s    |
-| Network Disk, Regional Sequential Durable Write (8 KiB), 1 thread†      | 2 ms    | 1 GiB/s    |
-| Network Disk, Regional Sequential Write (8 KiB), 1 thread               | 2 ms    | 1 GiB/s    |
 | CPU Deserialize (JSON, Protobuf, 256 B), 1 thread                       | 500 ns  | 500 MiB/s  |
 | CPU Compress (lz4, zstd -1, 4 KiB), 1 thread                            | 10 μs   | 500 MiB/s  |
 | CPU Sort (64-bit integers, 4 KiB), 1 thread                             | 3 μs    | 300 MiB/s  |
@@ -105,9 +104,9 @@ machine, so trust the order of magnitude more than the digit. See
 | HDD Sequential Durable Write (8 KiB), 1 thread†                         | 30 ms   | 50 MiB/s   |
 | CPU Atomic Increment                                                    | 5 ns    |            |
 | CPU Mutex Lock + Unlock                                                 | 10 ns   |            |
-| CPU Atomic Increment, contended                                         | 30 ns   |            |
+| CPU Atomic Increment, contended, 2 threads                              | 30 ns   |            |
 | CPU System Call                                                         | 100 ns  |            |
-| CPU Mutex Lock + Unlock, contended                                      | 200 ns  |            |
+| CPU Mutex Lock + Unlock, contended, 2 threads                           | 200 ns  |            |
 | CPU Context Switch                                                      | 1 μs    |            |
 | CPU Cross-core Wake-up                                                  | 2 μs    |            |
 | CPU TCP Connect (+1 RTT)                                                | 10 μs   |            |
@@ -128,7 +127,9 @@ disks have no write cache to flush (pd-standard and Azure Premium SSD flush in
 30-80 μs), so a durable write costs a write. HDDs flush theirs (~1 ms, 30 ms at p99), which
 32 in flight don't speed up. Appending instead costs ~150 μs on SSD and 1-4 ms on
 network disks, because the file system journals the new size. A local SSD is
-lost with its VM; a network disk isn't.
+lost with its VM, and on C4 a power loss can [drop the last completed
+writes](https://docs.cloud.google.com/compute/docs/troubleshooting/known-issues#lssd-power-loss).
+A network disk loses neither.
 
 ‡ Only the largest shapes span two sockets. Reading the other socket's memory
 costs ~2x the latency, and all cores share the ~60 GiB/s link (Graviton4).
@@ -149,7 +150,7 @@ cache line or a block, that's as fast as anything smaller. HDD random I/O uses
 256 KiB, because the seek dwarfs the transfer. Disk, network, blob storage and
 service latencies are p99; CPU and memory rows time a tight loop, which has only a mean. Throughput is the most we got at any size and any number of requests
 in flight ([BENCHMARKING.md](BENCHMARKING.md) has the smallest size that reaches it), on a 48 vCPU VM and its disks: local NVMe SSDs striped together, EBS
-gp3 at 16k IOPS / 1000 MiB/s and Hyperdisk Balanced at 80k IOPS / 1600 MiB/s, 2 TB
+gp3 at 16k IOPS / 2000 MiB/s and Hyperdisk Balanced at 80k IOPS / 2400 MiB/s, 2 TB
 pd-standard for network HDDs. Large random requests are nearly sequential, so
 random and sequential throughput end up close. Small independent ones overlap instead:
 one thread does ~60M random 64 B memory reads a second (4 GiB/s), 10x what 150 ns each
@@ -194,7 +195,7 @@ Approximate numbers that should be consistent between Cloud providers.
 | ├ Blob Storage, Zonal                | 1 GB    | \$0.1      |                   |                 |
 | ├ Network Disk, Zonal, HDD           | 1 GB    | \$0.04     |                   |                 |
 | ├ SSD                                | 1 GB    | \$0.15     | \$0.1             | \$0.08          |
-| ├ SSD, storage-optimized             | 1 GB    | \$0.05     |                   | \$0.01          |
+| ├ SSD, storage-optimized             | 1 GB    | \$0.08     |                   | \$0.01          |
 | ├ HDD                                | 1 GB    | \$0.01     |                   | \$0.004         |
 | ├ Network Disk, Regional, HDD        | 1 GB    | \$0.08     |                   |                 |
 | ├ Network Disk, Zonal                | 1 GB    | \$0.1      |                   |                 |
@@ -208,7 +209,7 @@ Approximate numbers that should be consistent between Cloud providers.
 | ├ Blob Storage, Same-Region          | 1 GB    | \$0        |                   |                 |
 | ├ Ingress                            | 1 GB    | \$0        |                   |                 |
 | ├ L4 Load Balancer                   | 1 GB    | \$0.005    |                   |                 |
-| ├ Cross-Zone                         | 1 GB    | \$0.01     |                   |                 |
+| ├ Cross-Zone                         | 1 GB    | \$0.02     |                   |                 |
 | ├ Cross-Region                       | 1 GB    | \$0.02     |                   |                 |
 | ├ Internet Egress ††                 | 1 GB    | \$0.1      |                   |                 |
 | CDN Egress                           | 1 GB    | \$0.08     | \$0.06            |                 |
@@ -219,6 +220,8 @@ Approximate numbers that should be consistent between Cloud providers.
 
 ‖ Provisioned on SSD network disks, above the first 3,000 IOPS and ~125 MiB/s, which are
 free. Network HDDs get theirs with their size.
+
+Cross-Zone is \$0.01 on GCP and \$0.02 on AWS, which bills both sides.
 
 CDN Egress for 1 year is CloudFront's Security Savings Bundle.
 
@@ -269,35 +272,37 @@ the shape's \$ / month / 2.6M seconds, from the tables above), plus the transfer
 request fees above. The compute is 48 vCPU of General for network, 48 vCPU of General, SSD
 for local SSDs, one vCPU of General for the 1-thread memory row, 2 vCPU of HDD for one 14
 TB drive, and a B200 for the GPU row. Local disks pay their rent in those shapes. Network
-disks use just enough General to reach them, at ~40 MB/s per vCPU, plus the rent while it
-reads: 1 TiB of SSD with 16k IOPS and 1000 MiB/s, or 2 TB of HDD. Blob rent while reading
-rounds to nothing:
+disks use just enough General to reach them, at ~40 MB/s or ~2k IOPS per vCPU, plus the rent
+while it reads: 1 TiB of SSD with 16k IOPS and 2000 MiB/s, or 2 TB of HDD. Random reads are
+at the size they name, which can be far below the row's best: 125 MiB/s from 16k IOPS of 8
+KiB, 25 MiB/s from an HDD's ~100 reads/s, and 100 GiB/s for 64 B from memory. Blob rent while
+reading rounds to nothing:
 
 | What                                                | \$ / TiB read | 1-year   | Spot     |
 | --------------------------------------------------- | ------------- | -------- | -------- |
 | Memory Sequential Read, 1 thread                    | \$0.0005      | \$0.0003 | \$0.0003 |
 | GPU Memory Sequential Read (B200)                   | \$0.0005      | \$0.0004 | \$0.0004 |
 | Memory Sequential Read, all cores                   | \$0.004       | \$0.002  | \$0.002  |
-| Memory Random Read (64 B), all cores                | \$0.004       | \$0.002  | \$0.002  |
+| Memory Random Read (64 B), all cores                | \$0.008       | \$0.005  | \$0.004  |
 | SSD Sequential Read (8 KiB)                         | \$0.2         | \$0.1    | \$0.09   |
 | SSD Random Read (8 KiB)                             | \$0.2         | \$0.1    | \$0.09   |
 | Network Same-Zone (32 KiB)                          | \$0.2         | \$0.2    | \$0.1    |
 | Blob Storage, Regional Read (8 MiB)                 | \$0.3         | \$0.2    | \$0.2    |
 | HDD Sequential Read (8 KiB)                         | \$0.4         | \$0.3    | \$0.1    |
 | Network Disk, Zonal Sequential Read (8 KiB)         | \$0.5         | \$0.3    | \$0.3    |
-| Network Disk, Zonal Random Read (8 KiB)             | \$0.5         | \$0.3    | \$0.3    |
 | Network Disk, Zonal, HDD Sequential Read (8 KiB)    | \$0.5         | \$0.4    | \$0.3    |
 | Network Disk, Zonal, HDD Random Read (256 KiB)      | \$0.5         | \$0.4    | \$0.3    |
-| Network Disk, Regional Sequential Read (8 KiB)      | \$0.6         | \$0.4    | \$0.4    |
-| Network Disk, Regional Random Read (8 KiB)          | \$0.6         | \$0.4    | \$0.4    |
+| Network Disk, Regional Sequential Read (8 KiB)      | \$0.5         | \$0.4    | \$0.3    |
 | Network Disk, Regional, HDD Sequential Read (8 KiB) | \$0.7         | \$0.5    | \$0.5    |
 | Network Disk, Regional, HDD Random Read (256 KiB)   | \$0.7         | \$0.5    | \$0.5    |
-| HDD Random Read (256 KiB)                           | \$0.8         | \$0.6    | \$0.2    |
 | Blob Storage, Zonal Read (8 MiB)§                   | \$0.9         | \$0.8    | \$0.8    |
+| Network Disk, Zonal Random Read (8 KiB)             | \$2           | \$1.5    | \$1.5    |
 | Blob Storage, Zonal Read (128 KiB)§                 | \$2           | \$2      | \$2      |
+| Network Disk, Regional Random Read (8 KiB)          | \$2.5         | \$2      | \$2      |
+| HDD Random Read (256 KiB)                           | \$3           | \$2      | \$0.8    |
 | Blob Storage, Regional Read (128 KiB)               | \$4           | \$4      | \$3      |
 | Warehouse Query                                     | \$5           | \$5      | \$5      |
-| Network Cross-Zone (64 KiB)                         | \$10          | \$10     | \$10     |
+| Network Cross-Zone (64 KiB)                         | \$20          | \$20     | \$20     |
 | Network Cross-Region                                | \$20          | \$20     | \$20     |
 | Network Internet Egress                             | \$100         | \$100    | \$100    |
 

@@ -25,13 +25,16 @@ README = Path(__file__).resolve().parent.parent / "README.md"
 GB_PER_TIB = 2**40 / 1e9
 SECONDS_PER_MONTH = 2.628e6
 # Network disks get just enough General vCPUs to reach their throughput (EBS
-# baseline on m8i is ~39 MB/s per vCPU).
-NETDISK_MB_PER_VCPU = 40
-# Rent while reading: 1 TiB of SSD network disk with 16k IOPS and 1000 MiB/s
+# baseline on m8i is ~39 MB/s per vCPU) and their IOPS (1,250 per vCPU on m8i,
+# 3,333 on C4).
+NETDISK_MB_PER_VCPU, NETDISK_IOPS_PER_VCPU = 40, 2000
+# Rent while reading: 1 TiB of SSD network disk with 16k IOPS and 2000 MiB/s
 # provisioned (3,000 IOPS and 125 MiB/s are free), or 2 TB of network HDD.
-NETDISK_SSD_GB, NETDISK_SSD_IOPS, NETDISK_SSD_MIBPS = GB_PER_TIB, 16000, 1000
+NETDISK_SSD_GB, NETDISK_SSD_IOPS, NETDISK_SSD_MIBPS = GB_PER_TIB, 16000, 2000
 NETDISK_FREE_IOPS, NETDISK_FREE_MIBPS = 3000, 125
 NETDISK_HDD_GB = 2000
+# One local HDD, from the prose above the shapes table.
+HDD_READS_PER_SECOND = 100
 # A derived cell may be this far from the shown one before it counts as wrong:
 # one-significant-digit rounding alone can be off by up to ~1.4x (1.5 -> 1, 3.5 -> 5).
 TOLERANCE = 1.5
@@ -44,6 +47,8 @@ FOOTNOTES = ["††", "†", "‡", "‖", "¶", "♣", "§", r"\*"]
 
 # How each $ / TiB read row is derived. Keys are row names in that table.
 #   throughput: a row of the latency table, whose Throughput is used
+#   rate:       bytes/s at the size this row names, where that's below the latency row's maximum
+#   iops:       reads/s at that rate, for a network disk that hits the VM's IOPS cap before its bandwidth
 #   compute:    ("shape", shape row, vCPUs) or ("netdisk", "Zonal"|"Regional", "SSD"|"HDD")
 #   requests:   request size in bytes for blob GETs ("Regional" or "Zonal" pricing)
 #   transfer:   a row of the unit table charged per GB moved
@@ -57,7 +62,7 @@ DERIVATIONS = {
     "Memory Sequential Read, all cores": dict(
         throughput="Memory Sequential Read (64 B), all cores", compute=("shape", GENERAL, 48)),
     "Memory Random Read (64 B), all cores": dict(
-        throughput="Memory Random Read (64 B), all cores", compute=("shape", GENERAL, 48)),
+        throughput="Memory Random Read (64 B), all cores", rate=100 * GIB, compute=("shape", GENERAL, 48)),
     "SSD Sequential Read (8 KiB)": dict(
         throughput="SSD Sequential Read (8 KiB), 1 thread", compute=("shape", GENERAL_SSD, 48)),
     "SSD Random Read (8 KiB)": dict(
@@ -87,12 +92,15 @@ DERIVATIONS = {
     "HDD Sequential Read (8 KiB)": dict(
         throughput="HDD Sequential Read (8 KiB), 1 thread", compute=("shape", "HDD", 2)),
     "HDD Random Read (256 KiB)": dict(
-        throughput="HDD Random Read (256 KiB), 1 thread", compute=("shape", "HDD", 2)),
+        throughput="HDD Random Read (256 KiB), 1 thread", rate=HDD_READS_PER_SECOND * 256 * KIB,
+        compute=("shape", "HDD", 2)),
 }
 for scope in ("Zonal", "Regional"):
     for pattern in ("Sequential Read (8 KiB)", "Random Read (8 KiB)"):
         DERIVATIONS[f"Network Disk, {scope} {pattern}"] = dict(
             throughput=f"Network Disk, {scope} {pattern}, 1 thread", compute=("netdisk", scope, "SSD"))
+    DERIVATIONS[f"Network Disk, {scope} Random Read (8 KiB)"].update(
+        rate=NETDISK_SSD_IOPS * 8 * KIB, iops=NETDISK_SSD_IOPS)
     for pattern in ("Sequential Read (8 KiB)", "Random Read (256 KiB)"):
         DERIVATIONS[f"Network Disk, {scope}, HDD {pattern}"] = dict(
             throughput=f"Network Disk, {scope}, HDD {pattern}, 1 thread", compute=("netdisk", scope, "HDD"))
@@ -233,7 +241,9 @@ def check_per_tib(text, latency, units, shapes, blob_requests, per_tib, verbose)
         if spec["throughput"] not in latency:
             error(f"README.md:{lineno}: '{name}' derives from latency row '{spec['throughput']}', which doesn't exist")
             continue
-        tp = latency[spec["throughput"]]
+        tp = spec.get("rate", latency[spec["throughput"]])
+        if tp > latency[spec["throughput"]]:
+            error(f"README.md:{lineno}: '{name}' is priced at a rate above its latency row's throughput")
         seconds = TIB / tp
         derived = []
         for column in columns:
@@ -242,7 +252,7 @@ def check_per_tib(text, latency, units, shapes, blob_requests, per_tib, verbose)
                 monthly = shape_cost(spec["compute"][1], spec["compute"][2], column)
             else:
                 _, scope, media = spec["compute"]
-                vcpus = tp / 1e6 / NETDISK_MB_PER_VCPU
+                vcpus = max(tp / 1e6 / NETDISK_MB_PER_VCPU, spec.get("iops", 0) / NETDISK_IOPS_PER_VCPU)
                 monthly = vcpus * shapes[GENERAL][column]
                 # Network disks have no 1-year or spot price, so rent is on-demand.
                 prefix = f"Network Disk, {scope}"
